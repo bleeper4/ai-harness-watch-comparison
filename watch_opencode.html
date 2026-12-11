@@ -1,0 +1,1321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mechanical Watch Movement — Three.js</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#0b0e13;
+               font-family:"Segoe UI", system-ui, -apple-system, sans-serif; }
+  #app { position:fixed; inset:0; }
+  .panel { position:fixed; color:#cfd6e0; background:rgba(13,17,23,.82);
+           border:1px solid rgba(120,140,170,.25); border-radius:10px;
+           backdrop-filter:blur(6px); }
+  #title { top:14px; left:14px; padding:10px 16px; }
+  #title h1 { margin:0; font-size:15px; font-weight:600; letter-spacing:.4px; color:#e8edf4; }
+  #title p  { margin:3px 0 0; font-size:11px; color:#8b96a5; }
+  #controls { top:14px; right:14px; padding:12px 14px; width:210px; font-size:12px; }
+  #controls .row { display:flex; align-items:center; justify-content:space-between;
+                   margin:5px 0; gap:8px; }
+  #controls label { cursor:pointer; user-select:none; }
+  #controls input[type=checkbox] { accent-color:#c9a24b; }
+  #controls input[type=range] { width:110px; accent-color:#c9a24b; }
+  #controls .hdr { font-size:11px; text-transform:uppercase; letter-spacing:1px;
+                   color:#c9a24b; margin:8px 0 4px; }
+  #controls .hdr:first-child { margin-top:0; }
+  #legend { bottom:14px; left:14px; padding:10px 14px; font-size:11.5px; line-height:1.75; }
+  #legend .dot { display:inline-block; width:9px; height:9px; border-radius:50%;
+                 margin-right:7px; vertical-align:baseline; }
+  #legend .ratios { color:#8b96a5; margin-top:6px; border-top:1px solid rgba(120,140,170,.2);
+                    padding-top:6px; }
+  #tooltip { position:fixed; pointer-events:none; display:none; padding:7px 11px;
+             background:rgba(10,13,18,.92); border:1px solid rgba(201,162,75,.55);
+             border-radius:7px; color:#f0e6cf; font-size:12px; z-index:10; max-width:260px; }
+  #tooltip b { color:#e9c877; display:block; margin-bottom:2px; font-size:12.5px; }
+  #loading { position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+             color:#c9a24b; font-size:14px; letter-spacing:2px; background:#0b0e13; z-index:50; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="loading">ASSEMBLING MOVEMENT…</div>
+
+<div id="title" class="panel">
+  <h1>Mechanical Watch Movement</h1>
+  <p>Swiss lever escapement &middot; 18,000 bph &middot; drag to orbit &middot; scroll to zoom &middot; hover parts for names</p>
+</div>
+
+<div id="controls" class="panel">
+  <div class="hdr">View</div>
+  <div class="row"><label><input type="checkbox" id="chkBridges" checked> Bridges &amp; plates</label></div>
+  <div class="row"><label><input type="checkbox" id="chkCase" checked> Case &amp; crystal</label></div>
+  <div class="row"><label><input type="checkbox" id="chkDialSide" checked> Dial-side works</label></div>
+  <div class="row"><label><input type="checkbox" id="chkHands" checked> Hands</label></div>
+  <div class="row"><label><input type="checkbox" id="chkLabels" > Part labels</label></div>
+  <div class="hdr">Motion</div>
+  <div class="row"><label>Speed <input type="range" id="rngSpeed" min="0" max="600" value="1"></label></div>
+  <div class="row" id="speedVal" style="color:#8b96a5">1&times; real time (true tick rate)</div>
+  <div class="row"><label><input type="checkbox" id="chkPause"> Pause</label></div>
+  <div class="hdr">Camera</div>
+  <div class="row" id="camBtns" style="gap:6px; flex-wrap:wrap"></div>
+</div>
+
+<div id="legend" class="panel">
+  <span class="dot" style="background:#d4af37"></span>Gilt train wheels &mdash; power flow<br>
+  <span class="dot" style="background:#9aa4ae"></span>Steel &mdash; keyless works, pallet fork<br>
+  <span class="dot" style="background:#3a5fa8"></span>Blued steel &mdash; screws, hairspring<br>
+  <span class="dot" style="background:#c2273d"></span>Ruby jewels &amp; pallet stones<br>
+  <div class="ratios">
+    Barrel 85T &rarr; center pinion 12 &rarr; center wheel 80T &rarr; third pinion 10<br>
+    &rarr; third wheel 60T &rarr; fourth pinion 8 &rarr; fourth wheel 60T &rarr; escape pinion 6<br>
+    &rarr; escape wheel 15T &rarr; pallet fork &rarr; balance (2.5&nbsp;Hz)
+  </div>
+</div>
+
+<div id="tooltip"></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* ============================================================
+   1. RENDERER / SCENE / CAMERA / LIGHTS
+   ============================================================ */
+const app = document.getElementById('app');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e13);
+scene.fog = new THREE.Fog(0x0b0e13, 260, 620);
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth/innerHeight, 0.1, 1000);
+camera.position.set(46, 52, 62);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 8;
+controls.maxDistance = 320;
+controls.target.set(0, 3, 0);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const key = new THREE.DirectionalLight(0xfff2dd, 2.6);
+key.position.set(55, 90, 40);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -70; key.shadow.camera.right = 70;
+key.shadow.camera.top = 70;   key.shadow.camera.bottom = -70;
+key.shadow.camera.near = 20;  key.shadow.camera.far = 260;
+key.shadow.bias = -0.0004;
+scene.add(key);
+scene.add(new THREE.DirectionalLight(0xbdd4ff, 0.7).translateX(-60).translateY(40).translateZ(-50));
+scene.add(new THREE.HemisphereLight(0x9fb4d8, 0x1a1408, 0.5));
+
+/* soft ground shadow catcher */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(220, 48).rotateX(-Math.PI/2),
+  new THREE.ShadowMaterial({ opacity: 0.35 }));
+ground.position.y = -14;
+ground.receiveShadow = true;
+scene.add(ground);
+
+/* ============================================================
+   2. MATERIALS
+   ============================================================ */
+const M = {
+  brass:   new THREE.MeshStandardMaterial({ color:0xc9a24b, metalness:1.0, roughness:0.34 }),
+  gilt:    new THREE.MeshStandardMaterial({ color:0xd9b45c, metalness:1.0, roughness:0.26 }),
+  giltDim: new THREE.MeshStandardMaterial({ color:0xb08f45, metalness:1.0, roughness:0.42 }),
+  steel:   new THREE.MeshStandardMaterial({ color:0xaeb6bf, metalness:1.0, roughness:0.30 }),
+  steelD:  new THREE.MeshStandardMaterial({ color:0x828a94, metalness:1.0, roughness:0.42 }),
+  blued:   new THREE.MeshStandardMaterial({ color:0x2e4f96, metalness:0.95, roughness:0.28 }),
+  ruby:    new THREE.MeshPhysicalMaterial({ color:0xc21833, metalness:0, roughness:0.12,
+            transmission:0.55, thickness:0.6, ior:1.76, clearcoat:1 }),
+  crystal: new THREE.MeshPhysicalMaterial({ color:0xffffff, metalness:0, roughness:0.03,
+            transmission:0.97, thickness:1.2, ior:1.77, clearcoat:1, side:THREE.DoubleSide,
+            envMapIntensity:0.35, transparent:true, opacity:0.55 }),
+  spring:  new THREE.MeshStandardMaterial({ color:0x777f88, metalness:1.0, roughness:0.5, side:THREE.DoubleSide }),
+  hair:    new THREE.MeshStandardMaterial({ color:0x4a74c8, metalness:0.9, roughness:0.35, side:THREE.DoubleSide }),
+  black:   new THREE.MeshStandardMaterial({ color:0x14161a, metalness:0.4, roughness:0.6 }),
+  felt:    new THREE.MeshStandardMaterial({ color:0x20242c, metalness:0, roughness:0.95 }),
+};
+
+/* ============================================================
+   3. GEOMETRY HELPERS
+   ============================================================ */
+const TAU = Math.PI*2;
+
+function circlePath(x, y, r, cw=false){
+  const p = new THREE.Path();
+  p.absarc(x, y, r, 0, TAU, cw);
+  return p;
+}
+function roundedPoly(pts, r){
+  // pts: [{x,y}...] convex-ish polygon -> rounded corners, returns THREE.Shape
+  const s = new THREE.Shape();
+  const n = pts.length;
+  for(let i=0;i<n;i++){
+    const p0 = pts[(i-1+n)%n], p1 = pts[i], p2 = pts[(i+1)%n];
+    const v1 = new THREE.Vector2(p0.x-p1.x, p0.y-p1.y);
+    const v2 = new THREE.Vector2(p2.x-p1.x, p2.y-p1.y);
+    const r1 = Math.min(r, v1.length()*0.45), r2 = Math.min(r, v2.length()*0.45);
+    const a = { x:p1.x + v1.x/v1.length()*r1, y:p1.y + v1.y/v1.length()*r1 };
+    const b = { x:p1.x + v2.x/v2.length()*r2, y:p1.y + v2.y/v2.length()*r2 };
+    if(i===0) s.moveTo(a.x, a.y); else s.lineTo(a.x, a.y);
+    s.quadraticCurveTo(p1.x, p1.y, b.x, b.y);
+  }
+  s.closePath();
+  return s;
+}
+function extrude(shape, depth, bevel=0.05){
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth, bevelEnabled:bevel>0, bevelThickness:bevel, bevelSize:bevel, bevelSegments:2, curveSegments:24
+  });
+  g.rotateX(-Math.PI/2);      // shape XY-plane -> world XZ-plane, extrudes along +Y
+  return g;
+}
+function mesh(geo, mat, {cast=true, receive=true}={}){
+  const m = new THREE.Mesh(geo, mat);
+  m.castShadow = cast; m.receiveShadow = receive;
+  return m;
+}
+
+/* ---- gear outline generator ----------------------------------
+   N teeth, module m. Pitch radius rp = m*N/2.
+   Tooth 0 is centered on angle 0 (+X). Returns THREE.Shape.       */
+function gearShape(N, m, opts={}){
+  const { addendum=1.0, dedendum=1.25, pressure=0.35, bore=0, holes=0,
+          holeRing=0, holeR=0, spokes=0, spokeW=0 } = opts;
+  const rp = m*N/2;
+  const ra = rp + addendum*m;          // tip radius
+  const rd = rp - dedendum*m;          // root radius
+  const halfTooth = (TAU/N)*0.25;      // half tooth angular width at pitch circle
+  const halfTip   = halfTooth*pressure*2.2;
+  const s = new THREE.Shape();
+  const P = (r,a)=>({x:r*Math.cos(a), y:r*Math.sin(a)});
+  for(let i=0;i<N;i++){
+    const c = i*TAU/N;                          // tooth center angle
+    const aRootL = c - halfTooth*1.35;
+    const aRootR = c + halfTooth*1.35;
+    const aTipL  = c - halfTip;
+    const aTipR  = c + halfTip;
+    const pRL = P(rd, aRootL), pTL = P(ra, aTipL), pTR = P(ra, aTipR), pRR = P(rd, aRootR);
+    if(i===0) s.moveTo(pRL.x, pRL.y); else s.lineTo(pRL.x, pRL.y);
+    // root arc back to previous tooth root (approximated by line - fine at watch scale)
+    s.lineTo(pTL.x, pTL.y);
+    s.lineTo(pTR.x, pTR.y);
+    s.lineTo(pRR.x, pRR.y);
+    const nextRoot = P(rd, c + TAU/N - halfTooth*1.35);
+    s.lineTo(nextRoot.x, nextRoot.y);
+  }
+  s.closePath();
+  if(bore>0) s.holes.push(circlePath(0,0,bore));
+  for(let i=0;i<holes;i++){
+    const a = i*TAU/holes;
+    s.holes.push(circlePath(holeRing*Math.cos(a), holeRing*Math.sin(a), holeR));
+  }
+  if(spokes>0){
+    // cut pie windows between hub and rim, leaving spokes
+    const rIn = Math.max(bore+ m*2.2, rp*0.22);
+    const rOut = rd - m*1.6;
+    if(rOut > rIn + m){
+      const seg = TAU/spokes;
+      const gapA = Math.asin(Math.min(0.9, (spokeW*0.5)/((rIn+rOut)*0.5)));
+      for(let i=0;i<spokes;i++){
+        const a0 = i*seg + gapA, a1 = (i+1)*seg - gapA;
+        const w = new THREE.Path();
+        const steps = 10;
+        for(let k=0;k<=steps;k++){
+          const a = a0 + (a1-a0)*k/steps;
+          const p = { x:rOut*Math.cos(a), y:rOut*Math.sin(a) };
+          k===0 ? w.moveTo(p.x,p.y) : w.lineTo(p.x,p.y);
+        }
+        for(let k=steps;k>=0;k--){
+          const a = a0 + (a1-a0)*k/steps;
+          w.lineTo(rIn*Math.cos(a), rIn*Math.sin(a));
+        }
+        w.closePath();
+        s.holes.push(w);
+      }
+    }
+  }
+  return { shape:s, rp, ra, rd };
+}
+
+/* ---- lantern-style pinion (leaves) ---------------------------- */
+function pinionShape(N, m, bore=0){
+  // leaves drawn as rounded bumps on a small root cylinder
+  const rp = m*N/2;
+  const rr = rp - m*0.9;             // root radius
+  const ra = rp + m*1.0;             // tip radius
+  const half = (TAU/N)*0.30;
+  const s = new THREE.Shape();
+  for(let i=0;i<N;i++){
+    const c = i*TAU/N;
+    const a0 = c - half*1.6, a1 = c - half, a2 = c + half, a3 = c + half*1.6;
+    const p0 = {x:rr*Math.cos(a0), y:rr*Math.sin(a0)};
+    if(i===0) s.moveTo(p0.x,p0.y); else s.lineTo(p0.x,p0.y);
+    // leaf: two arcs bulging out to tip radius
+    const mid = {x:ra*Math.cos(c), y:ra*Math.sin(c)};
+    s.quadraticCurveTo(rr*Math.cos(a1)*1.25, rr*Math.sin(a1)*1.25, mid.x, mid.y);
+    s.quadraticCurveTo(rr*Math.cos(a2)*1.25, rr*Math.sin(a2)*1.25,
+                       rr*Math.cos(a3), rr*Math.sin(a3));
+  }
+  s.closePath();
+  if(bore>0) s.holes.push(circlePath(0,0,bore));
+  return { shape:s, rp, ra, rd:rr };
+}
+
+/* ---- club-tooth escape wheel ---------------------------------- */
+function escapeWheelShape(N, m, opts={}){
+  const { tipK=1.55, rootK=1.05 } = opts;
+  const rp = m*N/2;
+  const ra = rp*tipK, rr = rp*rootK;
+  const s = new THREE.Shape();
+  const pitch = TAU/N;
+  for(let i=0;i<N;i++){
+    const c = i*pitch;
+    // leading locking face: near-radial from root to tip
+    const aRoot = c - pitch*0.30;
+    const aTip  = c + pitch*0.10;
+    const pRoot = {x:rr*Math.cos(aRoot), y:rr*Math.sin(aRoot)};
+    const pTip  = {x:ra*Math.cos(aTip),  y:ra*Math.sin(aTip)};
+    // club head: flat impulse face sweeping back
+    const aFace = c + pitch*0.42;
+    const pFace = {x:ra*0.82*Math.cos(aFace), y:ra*0.82*Math.sin(aFace)};
+    if(i===0) s.moveTo(pRoot.x,pRoot.y); else s.lineTo(pRoot.x,pRoot.y);
+    s.lineTo(pTip.x, pTip.y);
+    s.quadraticCurveTo(ra*1.02*Math.cos(c+pitch*0.30), ra*1.02*Math.sin(c+pitch*0.30),
+                       pFace.x, pFace.y);
+    // impulse face back down to next root
+    const aNext = c + pitch*0.62;
+    s.lineTo(rr*Math.cos(aNext)*Math.cos(0)+rr*Math.cos(aNext), rr*Math.sin(aNext));
+  }
+  s.closePath();
+  s.holes.push(circlePath(0,0,m*1.1));
+  // lightening holes
+  for(let i=0;i<3;i++){
+    const a = i*TAU/3 + 0.5;
+    s.holes.push(circlePath(rp*0.55*Math.cos(a), rp*0.55*Math.sin(a), rp*0.20));
+  }
+  return { shape:s, rp, ra, rd:rr };
+}
+
+/* ---- helical ribbon (mainspring / hairspring) ------------------ */
+function spiralRibbon({ r0, r1, turns, width, thick, y=0, clockwise=true, endAngle=0 }){
+  // returns flat ribbon geometry in XZ plane, centered at origin
+  const segs = Math.max(64, Math.floor(turns*48));
+  const pos = [], idx = [];
+  const dir = clockwise ? -1 : 1;
+  const aEnd = endAngle;
+  for(let i=0;i<=segs;i++){
+    const t = i/segs;
+    const ang = aEnd + dir*t*turns*TAU;
+    const r = r0 + (r1-r0)*t;
+    const cx = Math.cos(ang)*r, cz = Math.sin(ang)*r;
+    // ribbon lies flat (in XZ), width along Y
+    pos.push(cx, y-width/2, cz,  cx, y+width/2, cz);
+    if(i<segs){
+      const b = i*2;
+      idx.push(b, b+1, b+2,  b+1, b+3, b+2);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  // give it thickness by using two-sided material + slight extrude illusion
+  return g;
+}
+
+/* ---- slotted screw --------------------------------------------- */
+function screwGeo(r=0.55, h=0.34){
+  const g = new THREE.Group();
+  const head = mesh(new THREE.CylinderGeometry(r, r*0.92, h, 20), M.blued);
+  g.add(head);
+  const slot = mesh(new THREE.BoxGeometry(r*2.05, h*0.5, r*0.34), M.black, {cast:false});
+  slot.position.y = h*0.32;
+  slot.rotation.y = Math.random()*TAU;
+  g.add(slot);
+  return g;
+}
+function addScrew(parent, x, y, z, r=0.55, mat=null){
+  const s = screwGeo(r);
+  if(mat){ s.traverse(o=>{ if(o.isMesh && o.material===M.blued) o.material = mat; }); }
+  s.position.set(x,y,z);
+  parent.add(s);
+  return s;
+}
+
+/* ---- jewel (ruby bearing) -------------------------------------- */
+function jewel(parent, x, y, z, r=0.8, hole=0.22, goldChaton=true){
+  const g = new THREE.Group();
+  if(goldChaton){
+    const chaton = mesh(new THREE.TorusGeometry(r*1.25, r*0.28, 10, 24).rotateX(Math.PI/2), M.brass);
+    g.add(chaton);
+  }
+  const stone = mesh(new THREE.CylinderGeometry(r, r, 0.3, 20), M.ruby, {cast:false});
+  g.add(stone);
+  const holeMesh = mesh(new THREE.CylinderGeometry(hole, hole, 0.34, 12), M.black, {cast:false});
+  g.add(holeMesh);
+  g.position.set(x,y,z);
+  parent.add(g);
+  return g;
+}
+
+/* ============================================================
+   4. MOVEMENT SPECIFICATION  (real-world derived)
+   module m is shared by every meshing pair so pitch circles
+   are exactly tangent: center distance = m*(N1+N2)/2
+   ============================================================ */
+const MOD = 0.30;                       // gear module (world units)
+const BEAT_HZ = 5;                      // 18,000 beats/hour = 5 beats/s
+const ESC_TEETH = 15;
+
+const spec = {
+  barrel: { teeth:85 },
+  center: { wheel:80, pinion:12 },
+  third:  { wheel:60, pinion:10 },
+  fourth: { wheel:60, pinion:8  },
+  escape: { pinion:6,  teeth:ESC_TEETH },
+};
+const pitchR = (N)=> MOD*N/2;
+
+/* angular speeds: center wheel = 1 rev/hour (carries minute hand).
+   External mesh reverses direction; ratio = driver teeth / driven leaves.
+   All derived from tooth counts so the animation is physically exact. */
+const W_CENTER = TAU/3600;                                   // rad/s
+const OMEGA = {
+  center:  W_CENTER,
+  third:  -W_CENTER * spec.center.wheel/spec.third.pinion,          // -8x
+  fourth:  W_CENTER * spec.center.wheel/spec.third.pinion * spec.third.wheel/spec.fourth.pinion, // +60x
+  escape: -W_CENTER * spec.center.wheel/spec.third.pinion * spec.third.wheel/spec.fourth.pinion
+           * spec.fourth.wheel/spec.escape.pinion,                  // -600x = 10 rpm
+  barrel: -W_CENTER * spec.center.pinion/spec.barrel.teeth,         // 1 rev / 7.08 h
+};
+
+/* layout: chain of staff positions. Each next staff is placed at the
+   exact depthing distance from the previous WHEEL's center. Angles in
+   degrees, measured in the XZ plane (0 = +X / 3 o'clock, +90 = +Z).   */
+const DEG = Math.PI/180;
+function place(prev, dist, angDeg){
+  const a = angDeg*DEG;
+  return { x: prev.x + dist*Math.cos(a), z: prev.z + dist*Math.sin(a) };
+}
+const POS = {};
+POS.center = { x:0, z:0 };
+POS.barrel = place(POS.center, pitchR(spec.barrel.teeth)+pitchR(spec.center.pinion), 205);
+POS.third  = place(POS.center, pitchR(spec.center.wheel)+pitchR(spec.third.pinion), -18);
+POS.fourth = place(POS.third,  pitchR(spec.third.wheel)+pitchR(spec.fourth.pinion), 52);
+POS.escape = place(POS.fourth, pitchR(spec.fourth.wheel)+pitchR(spec.escape.pinion), -35);
+
+/* escapement geometry: pallet pivot & balance placed around escape wheel */
+const escTipR = pitchR(ESC_TEETH)*1.55;
+const palletDist = escTipR + MOD*3.2;                 // escape center -> pallet pivot
+const balDist    = MOD*13.5;                          // pallet pivot -> balance center
+const angEP = -78*DEG;                                // direction escape -> pallet
+const angPB =  38*DEG;                                // direction pallet -> balance
+POS.pallet = { x: POS.escape.x + palletDist*Math.cos(angEP),
+               z: POS.escape.z + palletDist*Math.sin(angEP) };
+POS.balance = { x: POS.pallet.x + balDist*Math.cos(angPB),
+                z: POS.pallet.z + balDist*Math.sin(angPB) };
+
+/* movement plate sizing */
+const PLATE_R = 34;
+
+/* ============================================================
+   5. PART BUILDERS
+   Each rotating staff is a Group placed at (x, y, z); children are
+   the wheel/pinion pieces with baked phase offsets for meshing.
+   ============================================================ */
+const pickables = [];   // for hover tooltips
+function tag(group, name, desc){
+  group.traverse(o=>{ o.userData.partName = name; o.userData.partDesc = desc; });
+  group.userData.partName = name;
+  pickables.push(group);
+}
+
+/* --- mesh phase solver -----------------------------------------
+   For two meshing pieces we want, at t=0:
+     driver's tooth #0 points exactly at the driven center, and
+     driven's tooth GAP points exactly at the driver center.
+   With exact tooth ratios this alignment persists forever.        */
+function phaseFor(driverPos, drivenPos, N, isDriver){
+  const psi = Math.atan2(drivenPos.z-driverPos.z, drivenPos.x-driverPos.x);
+  const pitch = TAU/N;
+  if(isDriver){
+    // tooth #0 (world angle = beta - alpha; alpha=0 at t=0) points at driven
+    return ((psi % pitch)+pitch)%pitch;               // beta = psi
+  } else {
+    // gap center (offset half pitch from tooth) points back at driver
+    const psiBack = psi + Math.PI;
+    const gapOffset = pitch*0.5;
+    let beta = psiBack + gapOffset;
+    beta = ((beta % pitch)+pitch)%pitch;
+    return beta;
+  }
+}
+
+const staffs = {};   // id -> { group, omega, pieces:[] }
+
+function makeStaff(id, pos, y){
+  const g = new THREE.Group();
+  g.position.set(pos.x, y, pos.z);
+  scene.add(g);
+  staffs[id] = { group:g, omega:OMEGA[id]||0, pos, y };
+  return staffs[id];
+}
+
+/* --- mainplate -------------------------------------------------- */
+const plateGroup = new THREE.Group();
+scene.add(plateGroup);
+{
+  const shape = new THREE.Shape();
+  shape.absarc(0,0,PLATE_R,0,TAU,false);
+  // holes for every staff + decorative cutouts
+  const holesAt = [POS.center, POS.third, POS.fourth, POS.escape, POS.pallet, POS.balance, POS.barrel];
+  for(const h of holesAt) shape.holes.push(circlePath(h.x, h.z, MOD*2.2, true));
+  // perlage-ish decorative recesses
+  for(let i=0;i<10;i++){
+    const a = i*TAU/10 + 0.3;
+    shape.holes.push(circlePath(PLATE_R*0.72*Math.cos(a), PLATE_R*0.72*Math.sin(a), 2.4, true));
+  }
+  const g = extrude(shape, 2.4, 0.12);
+  const plate = mesh(g, M.brass);
+  plate.position.y = -2.4;
+  plateGroup.add(plate);
+  // ruby hole jewels on the underside, one per staff (train + escapement)
+  for(const h of holesAt) jewel(plateGroup, h.x, -2.55, h.z, 0.85, 0.24);
+  tag(plateGroup, 'Mainplate', 'The base plate that carries every pivot. Movement diameter ~34 mm scale.');
+}
+
+/* --- gears & pinions -------------------------------------------- */
+const gearGroup = new THREE.Group();
+scene.add(gearGroup);
+
+function addWheel(staffId, N, y, opts, mat=M.gilt){
+  const st = staffs[staffId];
+  const { shape } = gearShape(N, MOD, opts);
+  const g = extrude(shape, 1.0, 0.06);
+  const w = mesh(g, mat);
+  w.position.y = y;
+  st.group.add(w);
+  return w;
+}
+function addPinion(staffId, N, y, mat=M.steel){
+  const st = staffs[staffId];
+  const { shape } = pinionShape(N, MOD, MOD*1.0);
+  const g = extrude(shape, 2.2, 0.04);
+  const p = mesh(g, mat);
+  p.position.y = y;
+  st.group.add(p);
+  return p;
+}
+function addArbor(staffId, y0, y1, r=MOD*1.0){
+  const st = staffs[staffId];
+  const h = y1-y0;
+  const a = mesh(new THREE.CylinderGeometry(r, r, h, 12), M.steelD);
+  a.position.y = (y0+y1)/2;
+  st.group.add(a);
+  return a;
+}
+
+/* heights: layered like a real movement (wheels interleaved between plates) */
+const Y = { barrel:1.4, centerWheel:3.4, centerPinion:1.6,
+            thirdWheel:5.2, thirdPinion:3.6,
+            fourthWheel:2.6, fourthPinion:4.6,
+            escapeWheel:5.6, escapePinion:3.0,
+            pallet:5.6, balance:8.6 };
+
+/* BARREL: toothed drum ring (open top) with visible mainspring inside */
+{
+  const st = makeStaff('barrel', POS.barrel, Y.barrel);
+  const innerR = pitchR(spec.barrel.teeth) - MOD*2.6;      // drum inner wall radius
+  const { shape } = gearShape(spec.barrel.teeth, MOD, { bore: innerR });
+  const rim = mesh(extrude(shape, 3.4, 0.06), M.giltDim);  // toothed ring = drum wall
+  st.group.add(rim);
+  const floor = mesh(new THREE.CylinderGeometry(innerR+0.15, innerR+0.15, 0.3, 48), M.brass);
+  floor.position.y = 0.15;
+  st.group.add(floor);
+  // mainspring: coiled ribbon standing inside the drum
+  const spring = mesh(spiralRibbon({ r0:MOD*3.4, r1:innerR-MOD*0.6,
+      turns:6.5, width:2.6, clockwise:false }), M.spring, {cast:false});
+  spring.position.y = 1.8;
+  st.group.add(spring);
+  const arbor = mesh(new THREE.CylinderGeometry(MOD*2.6, MOD*2.6, 7.0, 6), M.steel);
+  arbor.position.y = 3.2;
+  st.group.add(arbor);
+  tag(st.group, 'Mainspring barrel', 'Houses the coiled mainspring — the energy reservoir. 85 teeth drive the center pinion; turns ~1×/7 h.');
+}
+
+/* CENTER staff: pinion (driven by barrel) + wheel (drives third) */
+{
+  const st = makeStaff('center', POS.center, 0);
+  const pin = addPinion('center', spec.center.pinion, Y.centerPinion);
+  const whl = addWheel('center', spec.center.wheel, Y.centerWheel,
+      { bore:MOD*1.2, spokes:5, holeRing:0, holeR:0, spokeW:1.6 });
+  addArbor('center', -1.2, Y.centerWheel+3.6, MOD*1.15);
+  // bake mesh phases
+  pin.rotation.y  = phaseFor(POS.barrel, POS.center, spec.center.pinion, false);
+  whl.rotation.y  = phaseFor(POS.center, POS.third,  spec.center.wheel,  true);
+  tag(st.group, 'Center wheel', 'One revolution per hour — carries the minute hand. 80 teeth drive the third pinion (10 leaves).');
+}
+
+/* THIRD staff */
+{
+  const st = makeStaff('third', POS.third, 0);
+  const pin = addPinion('third', spec.third.pinion, Y.thirdPinion);
+  const whl = addWheel('third', spec.third.wheel, Y.thirdWheel,
+      { bore:MOD*1.1, spokes:5, spokeW:1.4 });
+  addArbor('third', -1.0, Y.thirdWheel+2.4, MOD*1.0);
+  pin.rotation.y = phaseFor(POS.center, POS.third, spec.third.pinion, false);
+  whl.rotation.y = phaseFor(POS.third, POS.fourth, spec.third.wheel, true);
+  tag(st.group, 'Third wheel', 'Idler of the going train. 60 teeth drive the fourth pinion (8 leaves).');
+}
+
+/* FOURTH staff (seconds) */
+{
+  const st = makeStaff('fourth', POS.fourth, 0);
+  const pin = addPinion('fourth', spec.fourth.pinion, Y.fourthPinion);
+  const whl = addWheel('fourth', spec.fourth.wheel, Y.fourthWheel,
+      { bore:MOD*1.1, spokes:5, spokeW:1.3 });
+  addArbor('fourth', -1.0, Y.fourthWheel+4.6, MOD*0.95);
+  pin.rotation.y = phaseFor(POS.third, POS.fourth, spec.fourth.pinion, false);
+  whl.rotation.y = phaseFor(POS.fourth, POS.escape, spec.fourth.wheel, true);
+  tag(st.group, 'Fourth wheel', 'One revolution per minute — carries the small-seconds hand. Drives the escape pinion.');
+}
+
+/* ESCAPE staff */
+{
+  const st = makeStaff('escape', POS.escape, 0);
+  const pin = addPinion('escape', spec.escape.pinion, Y.escapePinion, M.steelD);
+  const { shape } = escapeWheelShape(ESC_TEETH, MOD);
+  const whl = mesh(extrude(shape, 0.7, 0.04), M.steel);
+  whl.position.y = Y.escapeWheel;
+  st.group.add(whl);
+  addArbor('escape', -1.0, Y.escapeWheel+2.2, MOD*0.85);
+  pin.rotation.y = phaseFor(POS.fourth, POS.escape, spec.escape.pinion, false);
+  // escape wheel phase: a tooth points at the pallet fork at t=0
+  const psi = Math.atan2(POS.pallet.z-POS.escape.z, POS.pallet.x-POS.escape.x);
+  whl.rotation.y = ((psi % (TAU/ESC_TEETH))+(TAU/ESC_TEETH))%(TAU/ESC_TEETH);
+  tag(st.group, 'Escape wheel', '15 club teeth. Released one tooth per beat by the pallet fork — 10 rpm at 18,000 bph.');
+}
+
+/* --- pallet fork ------------------------------------------------- */
+const palletGroup = new THREE.Group();
+{
+  palletGroup.position.set(POS.pallet.x, Y.pallet, POS.pallet.z);
+  scene.add(palletGroup);
+  // body: lever from pallet stones toward the balance
+  const toBal = Math.atan2(POS.balance.z-POS.pallet.z, POS.balance.x-POS.pallet.x);
+  const toEsc = Math.atan2(POS.escape.z-POS.pallet.z, POS.escape.x-POS.pallet.x);
+  const L = balDist*0.62;
+  const body = roundedPoly([
+    {x:Math.cos(toEsc)*MOD*4.5,  y:Math.sin(toEsc)*MOD*4.5},
+    {x:Math.cos(toBal)*L,        y:Math.sin(toBal)*L},
+    {x:Math.cos(toBal+Math.PI/2)*MOD*1.1 + Math.cos(toBal)*L*0.94,
+     y:Math.sin(toBal+Math.PI/2)*MOD*1.1 + Math.sin(toBal)*L*0.94},
+    {x:Math.cos(toEsc-Math.PI/2)*MOD*1.4 + Math.cos(toEsc)*MOD*4.2,
+     y:Math.sin(toEsc-Math.PI/2)*MOD*1.4 + Math.sin(toEsc)*MOD*4.2},
+  ], 0.5);
+  const bodyMesh = mesh(extrude(body, 0.8, 0.05), M.steel);
+  palletGroup.add(bodyMesh);
+  // fork horns (slot that straddles the balance roller jewel)
+  const hornLen = MOD*3.2;
+  for(const s of [-1,1]){
+    const horn = mesh(new THREE.BoxGeometry(hornLen, 0.8, MOD*1.0), M.steel);
+    const hx = Math.cos(toBal)*(L+hornLen*0.4) + Math.cos(toBal+Math.PI/2)*s*MOD*1.5;
+    const hz = Math.sin(toBal)*(L+hornLen*0.4) + Math.sin(toBal+Math.PI/2)*s*MOD*1.5;
+    horn.position.set(hx, 0.4, hz);
+    horn.rotation.y = -toBal;
+    palletGroup.add(horn);
+  }
+  // pallet stones (entry + exit) — ruby
+  const stoneGeo = new THREE.BoxGeometry(MOD*2.6, 0.9, MOD*1.5);
+  for(const [off, ang] of [[toEsc+0.42, 0.5],[toEsc-0.42, -0.5]]){
+    const sx = Math.cos(off)*palletDist*0.52, sz = Math.sin(off)*palletDist*0.52;
+    const stone = mesh(stoneGeo, M.ruby, {cast:false});
+    stone.position.set(sx, 0.45, sz);
+    stone.rotation.y = -off + ang;
+    palletGroup.add(stone);
+  }
+  // pallet arbor + jewel below
+  const arb = mesh(new THREE.CylinderGeometry(MOD*0.8, MOD*0.8, 3.4, 10), M.steelD);
+  arb.position.y = -1.2;
+  palletGroup.add(arb);
+  tag(palletGroup, 'Pallet fork', 'Steel lever with two ruby pallet stones. Locks and releases the escape wheel, impulses the balance — flips 5×/second.');
+}
+
+/* --- balance wheel + hairspring ---------------------------------- */
+const balanceGroup = new THREE.Group();
+const hairspringGroup = new THREE.Group();
+{
+  balanceGroup.position.set(POS.balance.x, Y.balance, POS.balance.z);
+  scene.add(balanceGroup);
+  hairspringGroup.position.copy(balanceGroup.position);
+  scene.add(hairspringGroup);
+
+  const R = MOD*13;      // balance radius ~ 3.9
+  // rim
+  const rim = mesh(new THREE.TorusGeometry(R, MOD*1.15, 12, 60).rotateX(Math.PI/2), M.gilt);
+  balanceGroup.add(rim);
+  // crossing arms
+  for(let i=0;i<2;i++){
+    const arm = mesh(new THREE.BoxGeometry(R*2, 0.7, MOD*1.7), M.gilt);
+    arm.rotation.y = i*Math.PI/2 + 0.4;
+    balanceGroup.add(arm);
+  }
+  // timing screws around the rim
+  for(let i=0;i<8;i++){
+    const a = i*TAU/8 + 0.2;
+    const sc = mesh(new THREE.CylinderGeometry(MOD*0.62, MOD*0.62, MOD*1.5, 10), M.brass);
+    sc.position.set(Math.cos(a)*(R+MOD*1.1), 0, Math.sin(a)*(R+MOD*1.1));
+    sc.rotation.z = Math.PI/2;
+    sc.rotation.y = -a;
+    balanceGroup.add(sc);
+  }
+  // roller table + impulse jewel
+  const roller = mesh(new THREE.CylinderGeometry(MOD*2.6, MOD*2.6, 0.9, 20), M.steel);
+  roller.position.y = -2.2;
+  balanceGroup.add(roller);
+  const impJewel = mesh(new THREE.CylinderGeometry(MOD*0.5, MOD*0.5, 1.6, 8), M.ruby, {cast:false});
+  const jAngle = Math.atan2(POS.pallet.z-POS.balance.z, POS.pallet.x-POS.balance.x);
+  impJewel.position.set(Math.cos(jAngle)*MOD*2.2, -2.6, Math.sin(jAngle)*MOD*2.2);
+  balanceGroup.add(impJewel);
+  // balance staff
+  const staff = mesh(new THREE.CylinderGeometry(MOD*0.7, MOD*0.7, 7.5, 10), M.steelD);
+  staff.position.y = -1.5;
+  balanceGroup.add(staff);
+
+  // hairspring: flat spiral above the balance
+  const hs = mesh(spiralRibbon({ r0:MOD*2.0, r1:MOD*8.8, turns:4.5, width:0.55,
+      clockwise:true }), M.hair, {cast:false});
+  hs.position.y = 2.6;
+  hairspringGroup.add(hs);
+  // stud (outer anchor) + collet (inner)
+  // stud: outer anchor, fixed to the balance cock (does not sway with the spring)
+  const stud = mesh(new THREE.BoxGeometry(MOD*1.6, 1.6, MOD*1.6), M.steel);
+  stud.position.set(POS.balance.x + MOD*8.8, Y.balance + 2.6, POS.balance.z);
+  scene.add(stud);
+  tag(stud, 'Hairspring stud', 'Outer anchor of the hairspring, fixed to the balance cock.');
+  const collet = mesh(new THREE.CylinderGeometry(MOD*1.2, MOD*1.2, 0.8, 12), M.blued);
+  collet.position.y = 2.6;
+  hairspringGroup.add(collet);
+
+  tag(balanceGroup, 'Balance wheel', 'Oscillates at 2.5 Hz (18,000 vph) against the hairspring — the timekeeping heart.');
+  tag(hairspringGroup, 'Hairspring (balance spring)', 'Breathing blue spiral that sets the oscillation rate. Anchored to the balance cock via the stud.');
+}
+
+/* --- balance cock (bridge over the balance) ---------------------- */
+const bridgeGroup = new THREE.Group();   // toggled with "Bridges & plates"
+scene.add(bridgeGroup);
+{
+  // shaped bridge outlines in XZ, extruded thin, sitting above the wheels
+  function bridge(pts, y, thick=1.1, mat=M.giltDim, name='Bridge'){
+    const shape = roundedPoly(pts, 2.2);
+    // jewels get punched as holes at listed positions
+    const g = extrude(shape, thick, 0.08);
+    const b = mesh(g, mat);
+    b.position.y = y;
+    bridgeGroup.add(b);
+    return b;
+  }
+  // barrel bridge: a slim arm crossing the barrel (mainspring stays visible)
+  {
+    const b = POS.barrel;
+    const armA = 118*DEG;                       // arm direction
+    const halfL = MOD*19, halfW = MOD*5.5;
+    const ca = Math.cos(armA), sa = Math.sin(armA);
+    const pts = [
+      {x:b.x + ca*halfL - sa*halfW, z:b.z + sa*halfL + ca*halfW},
+      {x:b.x - ca*halfL - sa*halfW, z:b.z - sa*halfL + ca*halfW},
+      {x:b.x - ca*halfL + sa*halfW, z:b.z - sa*halfL - ca*halfW},
+      {x:b.x + ca*halfL + sa*halfW, z:b.z + sa*halfL - ca*halfW},
+    ];
+    const shape = roundedPoly(pts.map(p=>({x:p.x,y:p.z})), 2.4);
+    shape.holes.push(circlePath(b.x, b.z, MOD*3.2, true));
+    const g = extrude(shape, 1.2, 0.08);
+    const msh = mesh(g, M.giltDim);
+    msh.position.y = 7.6;
+    bridgeGroup.add(msh);
+    addScrew(bridgeGroup, b.x + ca*halfL*0.82, 8.9, b.z + sa*halfL*0.82, 0.7);
+    addScrew(bridgeGroup, b.x - ca*halfL*0.82, 8.9, b.z - sa*halfL*0.82, 0.7);
+    jewel(bridgeGroup, b.x, 8.85, b.z, 1.0, 0.3);
+    tag(msh, 'Barrel bridge', 'Carries the upper pivot of the barrel and mainspring arbor.');
+  }
+  // train wheel bridge: slim arms connecting the four train jewels
+  {
+    const chain = [POS.center, POS.third, POS.fourth, POS.escape];
+    const armW = MOD*4.2;
+    for(let i=0;i<chain.length-1;i++){
+      const a = chain[i], b = chain[i+1];
+      const dx = b.x-a.x, dz = b.z-a.z;
+      const len = Math.hypot(dx,dz) + MOD*5;
+      const ang = Math.atan2(dz,dx);
+      const shape = roundedPoly([
+        {x:-len/2, y:-armW/2}, {x:len/2, y:-armW/2},
+        {x:len/2, y:armW/2},  {x:-len/2, y:armW/2},
+      ], armW*0.4);
+      const g = extrude(shape, 1.2, 0.08);
+      const msh = mesh(g, M.giltDim);
+      msh.position.set((a.x+b.x)/2, 7.6, (a.z+b.z)/2);
+      msh.rotation.y = -ang;
+      bridgeGroup.add(msh);
+      if(i===0) tag(msh, 'Train wheel bridge', 'Slim arms hold the upper pivots of the center, third, fourth and escape wheels in ruby jewels.');
+    }
+    // anchor the arms with screws at the outer ends
+    addScrew(bridgeGroup, POS.center.x-MOD*6, 8.9, POS.center.z-MOD*7, 0.7);
+    addScrew(bridgeGroup, POS.escape.x+MOD*6, 8.9, POS.escape.z-MOD*5, 0.7);
+    addScrew(bridgeGroup, POS.fourth.x+MOD*2, 8.9, POS.fourth.z+MOD*8, 0.7);
+    for(const [p, r] of [[POS.center,1.0],[POS.third,0.9],[POS.fourth,0.9],[POS.escape,0.85]])
+      jewel(bridgeGroup, p.x, 8.85, p.z, r, 0.28);
+  }
+  // pallet bridge (small finger over the pallet fork)
+  {
+    const p = POS.pallet, e = POS.escape;
+    const mid = { x:(p.x+e.x)/2, z:(p.z+e.z)/2 };
+    const ang = Math.atan2(p.z-e.z, p.x-e.x);
+    const pts = [
+      {x:e.x+Math.cos(ang+2.4)*MOD*6, z:e.z+Math.sin(ang+2.4)*MOD*6},
+      {x:mid.x+Math.cos(ang+1.9)*MOD*8, z:mid.z+Math.sin(ang+1.9)*MOD*8},
+      {x:p.x+Math.cos(ang+0.6)*MOD*7, z:p.z+Math.sin(ang+0.6)*MOD*7},
+      {x:p.x+Math.cos(ang-0.9)*MOD*6, z:p.z+Math.sin(ang-0.9)*MOD*6},
+      {x:e.x+Math.cos(ang-2.2)*MOD*7, z:e.z+Math.sin(ang-2.2)*MOD*7},
+    ];
+    const shape = roundedPoly(pts.map(q=>({x:q.x,y:q.z})), 2.0);
+    shape.holes.push(circlePath(p.x, p.z, MOD*1.6, true));
+    const g = extrude(shape, 1.0, 0.06);
+    const msh = mesh(g, M.giltDim);
+    msh.position.y = 8.4;
+    bridgeGroup.add(msh);
+    addScrew(bridgeGroup, e.x+Math.cos(ang+2.4)*MOD*4.5, 9.5, e.z+Math.sin(ang+2.4)*MOD*4.5, 0.55);
+    jewel(bridgeGroup, p.x, 9.45, p.z, 0.75, 0.24);
+    tag(msh, 'Pallet bridge (pallet cock)', 'Carries the pallet fork arbor between the escape wheel and the balance.');
+  }
+  // balance cock: elegant arm over the balance, with regulator + stud carrier
+  {
+    const b = POS.balance;
+    const outA = Math.atan2(b.z, b.x);   // point outward from movement center
+    const pts = [
+      {x:b.x+Math.cos(outA+2.6)*MOD*8,  z:b.z+Math.sin(outA+2.6)*MOD*8},
+      {x:b.x+Math.cos(outA+1.6)*MOD*16, z:b.z+Math.sin(outA+1.6)*MOD*16},
+      {x:b.x+Math.cos(outA+0.4)*MOD*15, z:b.z+Math.sin(outA+0.4)*MOD*15},
+      {x:b.x+Math.cos(outA-0.9)*MOD*9,  z:b.z+Math.sin(outA-0.9)*MOD*9},
+      {x:b.x+Math.cos(outA-1.8)*MOD*7,  z:b.z+Math.sin(outA-1.8)*MOD*7},
+    ];
+    const shape = roundedPoly(pts.map(q=>({x:q.x,y:q.z})), 2.4);
+    shape.holes.push(circlePath(b.x, b.z, MOD*2.0, true));
+    const g = extrude(shape, 1.2, 0.08);
+    const msh = mesh(g, M.giltDim);
+    msh.position.y = 11.6;
+    bridgeGroup.add(msh);
+    addScrew(bridgeGroup, b.x+Math.cos(outA+1.5)*MOD*13, 12.9, b.z+Math.sin(outA+1.5)*MOD*13, 0.7);
+    // regulator index (steel pointer under the cock, over the hairspring)
+    const reg = mesh(new THREE.BoxGeometry(MOD*10, 0.5, MOD*1.6), M.steel);
+    reg.position.set(b.x+Math.cos(outA+0.9)*MOD*5, 11.3, b.z+Math.sin(outA+0.9)*MOD*5);
+    reg.rotation.y = -(outA+0.9);
+    bridgeGroup.add(reg);
+    // cap jewel on top of balance staff
+    jewel(bridgeGroup, b.x, 12.9, b.z, 0.9, 0.26);
+    // hairspring stud post through the cock
+    const post = mesh(new THREE.CylinderGeometry(MOD*0.7, MOD*0.7, 2.2, 8), M.steel);
+    post.position.set(b.x+Math.cos(outA+0.2)*MOD*8.6, 12.0, b.z+Math.sin(outA+0.2)*MOD*8.6);
+    bridgeGroup.add(post);
+    tag(msh, 'Balance cock', 'Bridge over the balance wheel; carries the cap jewel, regulator and hairspring stud.');
+  }
+}
+
+/* ============================================================
+   6. KEYLESS WORKS  (winding & time-setting)
+   ============================================================ */
+const keylessGroup = new THREE.Group();
+scene.add(keylessGroup);
+{
+  /* crown wheel: meshes with winding pinion, drives ratchet wheel
+     on the barrel arbor. Placed near the barrel, toward 9 o'clock. */
+  const cwAng = 150*DEG;
+  const cwDist = MOD*16;
+  const CW = { x: POS.barrel.x + Math.cos(cwAng)*cwDist, z: POS.barrel.z + Math.sin(cwAng)*cwDist };
+  // ratchet wheel sits ON the barrel arbor (above the barrel)
+  const ratchetY = 6.6;
+  const ratStaff = new THREE.Group();
+  ratStaff.position.set(POS.barrel.x, ratchetY, POS.barrel.z);
+  keylessGroup.add(ratStaff);
+  {
+    // ratchet wheel: asymmetric saw teeth
+    const N = 36, rp = MOD*11;
+    const s = new THREE.Shape();
+    for(let i=0;i<N;i++){
+      const c = i*TAU/N;
+      const a0 = c, a1 = c + TAU/N*0.12, a2 = c + TAU/N*0.9;
+      const p0 = {x:rp*0.82*Math.cos(a0), y:rp*0.82*Math.sin(a0)};
+      if(i===0) s.moveTo(p0.x,p0.y); else s.lineTo(p0.x,p0.y);
+      s.lineTo(rp*Math.cos(a1), rp*Math.sin(a1));
+      s.lineTo(rp*0.86*Math.cos(a2), rp*0.86*Math.sin(a2));
+    }
+    s.closePath();
+    s.holes.push(circlePath(0,0,MOD*3.2,true));
+    const rw = mesh(extrude(s, 1.0, 0.05), M.steel);
+    ratStaff.add(rw);
+    // square section of the barrel arbor showing through the ratchet wheel
+    const sq = mesh(new THREE.BoxGeometry(MOD*4.5, 1.3, MOD*4.5), M.steelD);
+    sq.position.y = 0.4;
+    ratStaff.add(sq);
+    const scr = screwGeo(1.0, 0.5);
+    scr.position.y = 0.9;
+    ratStaff.add(scr);
+    tag(rw, 'Ratchet wheel (winding wheel)', 'Squared onto the barrel arbor. Held by the click so the mainspring cannot unwind backwards.');
+    staffs.ratchet = { group:ratStaff, omega:OMEGA.barrel, pos:POS.barrel, y:ratchetY };
+  }
+  // click: small steel pawl pressing on the ratchet wheel
+  {
+    const clickA = 200*DEG;
+    const click = mesh(new THREE.BoxGeometry(MOD*7, 0.8, MOD*2.2), M.steel);
+    click.position.set(POS.barrel.x+Math.cos(clickA)*MOD*10.5, ratchetY+0.5,
+                        POS.barrel.z+Math.sin(clickA)*MOD*10.5);
+    click.rotation.y = -(clickA+0.5);
+    keylessGroup.add(click);
+    const cspring = mesh(new THREE.TorusGeometry(MOD*3.2, MOD*0.35, 8, 24, Math.PI*1.4).rotateX(Math.PI/2), M.steelD);
+    cspring.position.set(POS.barrel.x+Math.cos(clickA)*MOD*14, ratchetY+0.5,
+                         POS.barrel.z+Math.sin(clickA)*MOD*14);
+    keylessGroup.add(cspring);
+    tag(click, 'Click & click spring', 'Pawl that snaps into the ratchet wheel teeth — allows winding but blocks reverse.');
+  }
+  /* winding pinion + castle wheel + stem + crown, along a line from
+     the crown wheel toward the case edge (3 o'clock side for the crown) */
+  const stemDir = 20*DEG;   // direction from movement center toward crown
+  const crownWheel = { x: CW.x, z: CW.z };
+  // crown wheel itself (steel wheel with pinion)
+  const cwStaff = new THREE.Group();
+  cwStaff.position.set(CW.x, 4.6, CW.z);
+  keylessGroup.add(cwStaff);
+  {
+    const { shape } = gearShape(30, MOD, { bore:MOD*1.2 });
+    const cw = mesh(extrude(shape, 1.2, 0.05), M.steel);
+    cwStaff.add(cw);
+    const pin = (()=>{ const {shape}=pinionShape(9, MOD, MOD*0.9);
+      const p = mesh(extrude(shape, 2.6, 0.04), M.steelD); p.position.y=-1.6; return p; })();
+    cwStaff.add(pin);
+    const ar = mesh(new THREE.CylinderGeometry(MOD*0.9, MOD*0.9, 6, 10), M.steelD);
+    ar.position.y = 0.5;
+    cwStaff.add(ar);
+    tag(cw, 'Crown wheel (transmission wheel)', 'Carries the winding pinion; transfers crown torque to the ratchet wheel. Reversible-thread screw below.');
+    staffs.crownWheel = { group:cwStaff, omega:-OMEGA.barrel*spec.barrel.teeth/30*0.5, pos:CW, y:4.6 };
+  }
+  /* stem + crown + sliding pinion + setting/minute wheels (dial side) */
+  const stemGroup = new THREE.Group();
+  keylessGroup.add(stemGroup);
+  {
+    // stem runs from the movement edge out through the case at 3 o'clock-ish
+    const stemLen = 30;
+    const stem = mesh(new THREE.CylinderGeometry(MOD*1.1, MOD*1.1, stemLen, 10), M.steel);
+    // orient along stemDir in XZ, at height y=4.6
+    stem.rotation.z = Math.PI/2;
+    stem.rotation.y = -stemDir;
+    const midR = PLATE_R + stemLen*0.35;
+    stem.position.set(Math.cos(stemDir)*midR, 4.6, Math.sin(stemDir)*midR);
+    stemGroup.add(stem);
+    // crown: knurled cylinder at the far end
+    const crown = mesh(new THREE.CylinderGeometry(4.2, 4.2, 3.2, 28), M.brass);
+    crown.rotation.z = Math.PI/2;
+    crown.rotation.y = -stemDir;
+    const crownR = PLATE_R + stemLen*0.85;
+    crown.position.set(Math.cos(stemDir)*crownR, 4.6, Math.sin(stemDir)*crownR);
+    stemGroup.add(crown);
+    // knurling: small boxes around the crown rim
+    for(let i=0;i<24;i++){
+      const a = i*TAU/24;
+      const k = mesh(new THREE.BoxGeometry(3.0, 0.5, 0.5), M.brass, {cast:false});
+      k.position.set(0, Math.cos(a)*4.2, Math.sin(a)*4.2);
+      k.rotation.x = a;
+      crown.add(k);
+    }
+    // tube/cantilever hint
+    const tube = mesh(new THREE.CylinderGeometry(MOD*2.0, MOD*2.0, 6, 12), M.steelD);
+    tube.rotation.z = Math.PI/2; tube.rotation.y = -stemDir;
+    tube.position.set(Math.cos(stemDir)*(PLATE_R+2), 4.6, Math.sin(stemDir)*(PLATE_R+2));
+    stemGroup.add(tube);
+    tag(stemGroup, 'Winding stem & crown', 'Turn the crown to wind the mainspring (via winding/castle pinion → crown wheel → ratchet). Pull out to set the hands.');
+  }
+  /* setting wheel + minute wheel + yoke + setting lever (dial side, near center) */
+  const settingGroup = new THREE.Group();
+  keylessGroup.add(settingGroup);
+  {
+    // sliding castle pinion on the stem near the movement
+    const slide = mesh(new THREE.CylinderGeometry(MOD*2.2, MOD*2.2, 2.4, 6), M.steel);
+    slide.position.set(Math.cos(stemDir)*(PLATE_R-2), 4.6, Math.sin(stemDir)*(PLATE_R-2));
+    settingGroup.add(slide);
+    // setting wheel meshes with the sliding pinion, drives minute wheel -> cannon pinion
+    const swPos = { x: Math.cos(stemDir)*(PLATE_R-7), z: Math.sin(stemDir)*(PLATE_R-7) };
+    const sw = (()=>{ const {shape}=gearShape(24, MOD, {bore:MOD*1.0});
+      const g2 = new THREE.Group(); g2.position.set(swPos.x, 3.2, swPos.z);
+      g2.add(mesh(extrude(shape, 1.0, 0.05), M.steel));
+      settingGroup.add(g2); return g2; })();
+    staffs.settingWheel = { group:sw, omega:0, pos:swPos, y:3.2 };
+    // minute wheel between setting wheel and cannon pinion (motion works)
+    const mwAng = Math.atan2(-swPos.z, -swPos.x) + 0.5;
+    const mwPos = { x: swPos.x + Math.cos(mwAng)*MOD*18, z: swPos.z + Math.sin(mwAng)*MOD*18 };
+    const mw = (()=>{ const {shape}=gearShape(36, MOD, {bore:MOD*1.0});
+      const g2 = new THREE.Group(); g2.position.set(mwPos.x, 2.2, mwPos.z);
+      g2.add(mesh(extrude(shape, 1.0, 0.05), M.steel));
+      settingGroup.add(g2); return g2; })();
+    staffs.minuteWheel = { group:mw, omega:0, pos:mwPos, y:2.2 };
+    tag(sw, 'Setting wheel', 'Engages when the crown is pulled out; turns the minute wheel to hand-set the time.');
+    tag(mw, 'Minute wheel (motion works)', 'Idler between the setting train and the cannon pinion; part of the 12:1 motion works.');
+    // yoke: forked lever around the stem
+    const yoke = mesh(new THREE.TorusGeometry(MOD*3.4, MOD*0.7, 8, 20, Math.PI*1.3).rotateX(Math.PI/2), M.steel);
+    yoke.position.set(Math.cos(stemDir)*(PLATE_R-4.5), 4.6, Math.sin(stemDir)*(PLATE_R-4.5));
+    yoke.rotation.y = -stemDir + 0.6;
+    settingGroup.add(yoke);
+    const yokeArm = mesh(new THREE.BoxGeometry(MOD*10, 0.7, MOD*1.6), M.steel);
+    yokeArm.position.set(Math.cos(stemDir+0.5)*(PLATE_R+2), 4.6, Math.sin(stemDir+0.5)*(PLATE_R+2));
+    yokeArm.rotation.y = -(stemDir+0.5);
+    settingGroup.add(yokeArm);
+    tag(yoke, 'Yoke & setting lever', 'Slider that moves the castle pinion between winding and hand-setting positions.');
+  }
+}
+
+/* ============================================================
+   7. DIAL-SIDE: motion works (hour wheel) + hands
+   ============================================================ */
+const dialSideGroup = new THREE.Group();
+scene.add(dialSideGroup);
+{
+  // hour wheel: big tube-gear concentric around the center staff, above bridges
+  const hwY = 13.6;
+  const hourStaff = new THREE.Group();
+  hourStaff.position.set(POS.center.x, hwY, POS.center.z);
+  dialSideGroup.add(hourStaff);
+  {
+    const { shape } = gearShape(36, MOD*0.8, { bore:MOD*2.0 });
+    const hw = mesh(extrude(shape, 0.9, 0.05), M.steel);
+    hourStaff.add(hw);
+    const tube = mesh(new THREE.CylinderGeometry(MOD*2.0, MOD*2.0, 5.5, 14, 1, true), M.steelD);
+    tube.material = M.steelD.clone(); tube.material.side = THREE.DoubleSide;
+    tube.position.y = -2.6;
+    hourStaff.add(tube);
+    staffs.hourWheel = { group:hourStaff, omega:-OMEGA.center/12, pos:POS.center, y:hwY };
+    tag(hw, 'Hour wheel', 'Motion works: turns at 1/12 the cannon-pinion speed — one revolution per 12 hours.');
+  }
+  // cannon pinion tube (friction fit on center staff, carries minute hand)
+  const cannon = mesh(new THREE.CylinderGeometry(MOD*1.7, MOD*1.7, 6, 12, 1, true), M.brass);
+  cannon.material = M.brass.clone(); cannon.material.side = THREE.DoubleSide;
+  cannon.position.set(POS.center.x, 14.5, POS.center.z);
+  dialSideGroup.add(cannon);
+  tag(cannon, 'Cannon pinion', 'Friction tube on the center staff — drives the minute hand and is hand-set via the motion works.');
+}
+
+/* hands */
+const handsGroup = new THREE.Group();
+scene.add(handsGroup);
+function handShape(len, w, tail, tipW){
+  const s = new THREE.Shape();
+  s.moveTo(-tail, -w/2);
+  s.lineTo(len*0.75, -tipW/2);
+  s.lineTo(len, 0);
+  s.lineTo(len*0.75, tipW/2);
+  s.lineTo(-tail, w/2);
+  s.closePath();
+  return s;
+}
+const hourHandPivot = new THREE.Group();
+const minuteHandPivot = new THREE.Group();
+const secondHandPivot = new THREE.Group();
+{
+  const hourGeo = extrude(handShape(13, 2.4, 3, 1.0), 0.5, 0.04);
+  const hh = mesh(hourGeo, M.blued);
+  hourHandPivot.add(hh);
+  hourHandPivot.position.set(POS.center.x, 15.6, POS.center.z);
+  handsGroup.add(hourHandPivot);
+  tag(hourHandPivot, 'Hour hand', 'Driven by the hour wheel — one revolution per 12 hours.');
+
+  const minGeo = extrude(handShape(19, 2.0, 3.5, 0.8), 0.5, 0.04);
+  const mh = mesh(minGeo, M.blued);
+  minuteHandPivot.add(mh);
+  minuteHandPivot.position.set(POS.center.x, 16.4, POS.center.z);
+  handsGroup.add(minuteHandPivot);
+  tag(minuteHandPivot, 'Minute hand', 'Mounted on the cannon pinion — one revolution per hour.');
+
+  // small seconds on the fourth wheel
+  const secGeo = extrude(handShape(8.5, 0.9, 2.4, 0.4), 0.35, 0.03);
+  const sh = mesh(secGeo, M.blued);
+  secondHandPivot.add(sh);
+  const cw = mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.4, 12), M.blued);
+  cw.position.set(-2.0, 0, 0);
+  secondHandPivot.add(cw);
+  secondHandPivot.position.set(POS.fourth.x, 9.4, POS.fourth.z);
+  handsGroup.add(secondHandPivot);
+  tag(secondHandPivot, 'Small seconds hand', 'Mounted on the fourth wheel — one revolution per minute.');
+}
+
+/* ============================================================
+   8. CASE, CRYSTAL, DIAL RING
+   ============================================================ */
+const caseGroup = new THREE.Group();
+scene.add(caseGroup);
+{
+  const caseMat = new THREE.MeshStandardMaterial({ color:0xd8d8de, metalness:1.0, roughness:0.22 });
+  // case band
+  const band = mesh(new THREE.TorusGeometry(PLATE_R+7, 3.4, 20, 90).rotateX(Math.PI/2), caseMat);
+  band.position.y = 4;
+  caseGroup.add(band);
+  // case middle wall
+  const wall = mesh(new THREE.CylinderGeometry(PLATE_R+7, PLATE_R+7, 16, 90, 1, true), caseMat);
+  wall.material = caseMat.clone(); wall.material.side = THREE.DoubleSide;
+  wall.position.y = 4;
+  caseGroup.add(wall);
+  // case back rim
+  const back = mesh(new THREE.TorusGeometry(PLATE_R+5, 1.6, 14, 90).rotateX(Math.PI/2), caseMat);
+  back.position.y = -4.5;
+  caseGroup.add(back);
+  // lugs (4)
+  for(const [sx, sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]){
+    const lug = mesh(new THREE.CapsuleGeometry(2.2, 9, 6, 12), caseMat);
+    const a = Math.atan2(sz, sx);
+    lug.position.set(Math.cos(a)*(PLATE_R+8), 2, Math.sin(a)*(PLATE_R+8));
+    lug.rotation.z = Math.PI/2;
+    lug.rotation.y = -a + Math.PI/2;
+    lug.rotation.x = 0.25*sz*sx;
+    caseGroup.add(lug);
+  }
+  // crown guard hole hint: small cylinder where the stem exits
+  const cg = mesh(new THREE.CylinderGeometry(2.6, 2.6, 5, 14), caseMat);
+  cg.rotation.z = Math.PI/2; cg.rotation.y = -20*DEG;
+  cg.position.set(Math.cos(20*DEG)*(PLATE_R+7), 4.6, Math.sin(20*DEG)*(PLATE_R+7));
+  caseGroup.add(cg);
+  // sapphire crystal: shallow dome
+  const crystalGeo = new THREE.SphereGeometry(PLATE_R+6, 48, 24, 0, TAU, 0, 0.62);
+  crystalGeo.scale(1, 0.32, 1);
+  const crystal = mesh(crystalGeo, M.crystal, {cast:false});
+  crystal.position.y = 10.5;
+  caseGroup.add(crystal);
+  // chapter/dial ring (open center so the movement shows through)
+  const ringShape = new THREE.Shape();
+  ringShape.absarc(0,0,PLATE_R+1,0,TAU,false);
+  ringShape.holes.push(circlePath(0,0,PLATE_R-4,true));
+  const ring = mesh(extrude(ringShape, 0.8, 0.05),
+    new THREE.MeshStandardMaterial({ color:0xf2ede2, metalness:0.1, roughness:0.6 }));
+  ring.position.y = 13.4;
+  caseGroup.add(ring);
+  // hour markers on the ring
+  for(let i=0;i<12;i++){
+    const a = i*TAU/12;
+    const mk = mesh(new THREE.BoxGeometry(i%3===0?3.0:2.0, 0.5, i%3===0?1.1:0.7), M.blued, {cast:false});
+    mk.position.set(Math.cos(a)*(PLATE_R-2.2), 14.3, Math.sin(a)*(PLATE_R-2.2));
+    mk.rotation.y = -a;
+    caseGroup.add(mk);
+  }
+  tag(caseGroup, 'Case & sapphire crystal', 'Stainless case band, lugs, chapter ring and domed sapphire crystal.');
+}
+
+/* ============================================================
+   9. LABELS (optional sprites)
+   ============================================================ */
+const labelGroup = new THREE.Group();
+labelGroup.visible = false;
+scene.add(labelGroup);
+function makeLabel(text, x, y, z){
+  const cv = document.createElement('canvas');
+  cv.width = 512; cv.height = 96;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = 'rgba(10,13,18,0.85)';
+  const w = ctx.measureText(text).width;
+  ctx.beginPath();
+  const tw = Math.min(500, 30 + text.length*17);
+  ctx.roundRect((512-tw)/2, 12, tw, 72, 14);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(201,162,75,0.8)'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.font = '600 34px "Segoe UI", sans-serif';
+  ctx.fillStyle = '#f0e6cf';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, 256, 50);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map:tex, depthTest:false, transparent:true }));
+  spr.scale.set(16, 3, 1);
+  spr.position.set(x, y, z);
+  spr.renderOrder = 999;
+  labelGroup.add(spr);
+}
+makeLabel('Mainspring barrel', POS.barrel.x, 12, POS.barrel.z);
+makeLabel('Center wheel', POS.center.x, 12.5, POS.center.z);
+makeLabel('Third wheel', POS.third.x, 11, POS.third.z);
+makeLabel('Fourth wheel (seconds)', POS.fourth.x, 11, POS.fourth.z);
+makeLabel('Escape wheel', POS.escape.x, 11.5, POS.escape.z);
+makeLabel('Pallet fork', POS.pallet.x, 12, POS.pallet.z);
+makeLabel('Balance + hairspring', POS.balance.x, 15, POS.balance.z);
+makeLabel('Ratchet wheel', POS.barrel.x, 10.5, POS.barrel.z - 8);
+makeLabel('Crown wheel', POS.barrel.x - 18, 9, POS.barrel.z + 12);
+makeLabel('Crown & stem', Math.cos(20*DEG)*(PLATE_R+26), 8, Math.sin(20*DEG)*(PLATE_R+26));
+
+/* ============================================================
+   10. ANIMATION — exact train kinematics + escapement stepping
+   ============================================================ */
+const clock = new THREE.Clock();
+let simTime = 0;
+let speed = 1;           // simulation seconds per real second
+let paused = false;
+
+/* precompute beat schedule helpers */
+const BEAT_PERIOD = 1/BEAT_HZ;             // 0.2 s between beats
+const ESC_STEP = TAU/ESC_TEETH;            // one tooth per beat
+const BAL_AMP = 140*DEG;                   // balance amplitude (exaggerated for visibility)
+const FORK_AMP = 11*DEG;                   // pallet fork swing
+
+function smoothStep(x){ x = Math.max(0, Math.min(1, x)); return x*x*(3-2*x); }
+
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if(!paused) simTime += dt*speed;
+  const t = simTime;
+
+  /* --- continuous train rotation (signs already baked into OMEGA) --- */
+  for(const id of ['center','third','fourth','barrel']){
+    staffs[id].group.rotation.y = OMEGA[id]*t;
+  }
+  // ratchet wheel stays still — the click holds it while the barrel turns
+  // (it would only rotate while the crown winds the mainspring)
+
+  /* --- escapement: stepped escape wheel + flipping fork + balance --- */
+  // beat index and progress within the current beat
+  const beatF = t/BEAT_PERIOD;
+  const beatIdx = Math.floor(beatF);
+  const inBeat = beatF - beatIdx;              // 0..1
+  // escape wheel advances one tooth during the first 30% of each beat
+  const stepProg = smoothStep(Math.min(1, inBeat/0.30));
+  const escAngle = -(beatIdx + stepProg)*ESC_STEP;   // direction opposite to pinion drive sign
+  staffs.escape.group.rotation.y = escAngle;
+
+  // pallet fork: fast flip at each beat, alternating sides
+  const flip = smoothStep(Math.min(1, inBeat/0.22));
+  const side = (beatIdx % 2 === 0) ? 1 : -1;
+  const prevSide = -side;
+  const forkAngle = FORK_AMP*(prevSide + (side-prevSide)*flip);
+  palletGroup.rotation.y = forkAngle;
+
+  // balance: sinusoid, zero-crossing exactly at each beat (impulse moment)
+  const balPhase = TAU * t / (2*BEAT_PERIOD);   // full oscillation = 2 beats
+  const balAngle = BAL_AMP*Math.sin(balPhase);
+  balanceGroup.rotation.y = balAngle;
+  // hairspring "breathes": outer end fixed (stud), inner end follows staff;
+  // simulate by rotating the whole spiral slightly + scaling radius subtly
+  // hairspring "breathes": coils expand/contract radially (stylized);
+  // the outer end stays anchored at the fixed stud
+  const breathe = 1 + 0.035*Math.sin(balPhase);
+  hairspringGroup.scale.set(breathe, 1, breathe);
+
+  /* --- motion works & hands --- */
+  const centerAngle = OMEGA.center*t;
+  hourHandPivot.rotation.y = centerAngle/12;         // hour wheel ratio
+  minuteHandPivot.rotation.y = centerAngle;          // cannon pinion
+  secondHandPivot.rotation.y = OMEGA.fourth*t;       // fourth wheel = 1 rpm
+  if(staffs.hourWheel) staffs.hourWheel.group.rotation.y = centerAngle/12;
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+/* ============================================================
+   11. UI WIRING
+   ============================================================ */
+const $ = id => document.getElementById(id);
+$('chkBridges').onchange = e => { bridgeGroup.visible = e.target.checked; };
+$('chkCase').onchange = e => { caseGroup.visible = e.target.checked; };
+$('chkDialSide').onchange = e => { dialSideGroup.visible = e.target.checked; keylessGroup.visible = e.target.checked; };
+$('chkHands').onchange = e => { handsGroup.visible = e.target.checked; };
+$('chkLabels').onchange = e => { labelGroup.visible = e.target.checked; };
+$('chkPause').onchange = e => { paused = e.target.checked; };
+$('rngSpeed').oninput = e => {
+  speed = +e.target.value;
+  $('speedVal').textContent = speed===0 ? 'frozen' : speed+'× real time';
+};
+
+/* camera presets */
+const VIEWS = {
+  'Overview':   [46, 52, 62, 0, 3, 0],
+  'Top':        [0, 95, 0.01, 0, 0, 0],
+  'Escapement': [POS.escape.x+7, 24, POS.escape.z+15, POS.escape.x+3, 4, POS.escape.z+1],
+  'Barrel':     [POS.barrel.x+16, 20, POS.barrel.z+16, POS.barrel.x, 4, POS.barrel.z],
+  'Balance':    [POS.balance.x+13, 17, POS.balance.z+13, POS.balance.x, 8, POS.balance.z],
+  'Train':      [POS.center.x+4, 26, POS.center.z+20, (POS.center.x+POS.fourth.x)/2, 3, (POS.center.z+POS.fourth.z)/2],
+  'Dial side':  [30, -34, 40, 0, 2, 0],
+};
+const camWrap = $('camBtns');
+for(const name of Object.keys(VIEWS)){
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.style.cssText = 'background:#1c2330;color:#cfd6e0;border:1px solid rgba(120,140,170,.3);'+
+    'border-radius:6px;padding:4px 8px;font-size:11px;cursor:pointer';
+  b.onmouseenter = ()=> b.style.background = '#2a3446';
+  b.onmouseleave = ()=> b.style.background = '#1c2330';
+  b.onclick = ()=>{
+    const v = VIEWS[name];
+    camera.position.set(v[0], v[1], v[2]);
+    controls.target.set(v[3], v[4], v[5]);
+  };
+  camWrap.appendChild(b);
+}
+
+/* hover tooltips */
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+const tooltip = $('tooltip');
+let hoverThrottle = 0;
+addEventListener('pointermove', e =>{
+  mouse.x = (e.clientX/innerWidth)*2-1;
+  mouse.y = -(e.clientY/innerHeight)*2+1;
+  const now = performance.now();
+  if(now - hoverThrottle < 40) return;
+  hoverThrottle = now;
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects(pickables, true);
+  if(hits.length){
+    let o = hits[0].object;
+    while(o && !o.userData.partName) o = o.parent;
+    if(o){
+      tooltip.innerHTML = '<b>'+o.userData.partName+'</b>'+(o.userData.partDesc||'');
+      tooltip.style.display = 'block';
+      tooltip.style.left = Math.min(innerWidth-280, e.clientX+16)+'px';
+      tooltip.style.top = (e.clientY+14)+'px';
+      document.body.style.cursor = 'pointer';
+      return;
+    }
+  }
+  tooltip.style.display = 'none';
+  document.body.style.cursor = 'default';
+});
+
+addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* go */
+window.__watch = { staffs, OMEGA, POS };   // debug/inspection hook
+document.getElementById('loading').remove();
+animate();
+</script>
+</body>
+</html>
